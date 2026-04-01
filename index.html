@@ -3,10 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hệ Thống Quản Lý Câu Lạc Bộ</title>
+    <title>Hệ Thống Quản Lý Hội Thiện Nguyện</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
-    
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 
     <script type="module">
@@ -33,10 +32,13 @@
         const db = getFirestore(app);
         const auth = getAuth(app);
 
-        let currentUserRole = "thanhvien";
+        let currentUserRole = "choduyet"; // Mặc định bảo mật cao nhất: Chờ duyệt
 
+        // CÁC MÀN HÌNH CHỨC NĂNG
         const loginScreen = document.getElementById('login-screen');
         const appScreen = document.getElementById('app-screen');
+        const pendingScreen = document.getElementById('pending-screen'); // Màn hình chờ duyệt
+        const blockedScreen = document.getElementById('blocked-screen'); // Màn hình bị khóa
 
         window.dangKý = async function() {
             const email = document.getElementById('emailAuth').value;
@@ -45,9 +47,10 @@
             try {
                 const userCredential = await createUserWithEmailAndPassword(auth, email, pass);
                 const user = userCredential.user;
-                const role = (email === ADMIN_EMAIL) ? "admin" : "thanhvien";
+                // Nếu là Admin thì cấp quyền admin, người khác mặc định là choduyet (Chờ duyệt)
+                const role = (email === ADMIN_EMAIL) ? "admin" : "choduyet";
                 await setDoc(doc(db, "users", user.uid), { email: email, role: role });
-                alert("Đăng ký thành công!");
+                alert("Đăng ký thành công! Vui lòng chờ Ban Chủ Nhiệm phê duyệt tài khoản.");
             } catch (error) { alert("Lỗi đăng ký: " + error.message); }
         }
 
@@ -64,33 +67,56 @@
             if(!email) return alert("Vui lòng nhập Email của bạn vào ô trên rồi bấm 'Quên mật khẩu' nhé!");
             try {
                 await sendPasswordResetEmail(auth, email);
-                alert(`Hệ thống đã gửi link đặt lại mật khẩu. Vui lòng kiểm tra hộp thư đến (hoặc hộp thư rác/spam) của email: ${email}`);
+                alert(`Hệ thống đã gửi link đặt lại mật khẩu. Vui lòng kiểm tra email: ${email}`);
             } catch (error) { alert("Lỗi: Không tìm thấy tài khoản hoặc email không hợp lệ!"); }
         }
 
         window.dangXuat = function() { signOut(auth); }
 
+        // BỘ ĐIỀU HƯỚNG MÀN HÌNH DỰA TRÊN QUYỀN
         onAuthStateChanged(auth, async (user) => {
             if (user) {
+                // Tắt màn hình đăng nhập
                 loginScreen.classList.add('hidden');
-                appScreen.classList.remove('hidden');
                 document.getElementById('userEmailDisplay').innerText = user.email;
 
+                // Lấy Role từ Database
                 const userDoc = await getDoc(doc(db, "users", user.uid));
                 if (userDoc.exists()) {
                     currentUserRole = userDoc.data().role;
                 } else {
-                    currentUserRole = (user.email === ADMIN_EMAIL) ? "admin" : "thanhvien";
+                    currentUserRole = (user.email === ADMIN_EMAIL) ? "admin" : "choduyet";
                     await setDoc(doc(db, "users", user.uid), { email: user.email, role: currentUserRole });
                 }
                 
-                apDungPhanQuyen(currentUserRole);
-                chuyenTab('tabThanhVien');
-                if(currentUserRole === 'admin') loadUsersForAdmin();
+                // KIỂM TRA QUYỀN VÀ HIỂN THỊ MÀN HÌNH TƯƠNG ỨNG
+                if(currentUserRole === 'choduyet') {
+                    appScreen.classList.add('hidden');
+                    blockedScreen.classList.add('hidden');
+                    pendingScreen.classList.remove('hidden'); // Hiện phòng chờ
+                } 
+                else if (currentUserRole === 'khoa') {
+                    appScreen.classList.add('hidden');
+                    pendingScreen.classList.add('hidden');
+                    blockedScreen.classList.remove('hidden'); // Hiện bảng cấm
+                } 
+                else {
+                    // Nếu là admin, bcn, thanhvien -> Cho vào app
+                    pendingScreen.classList.add('hidden');
+                    blockedScreen.classList.add('hidden');
+                    appScreen.classList.remove('hidden');
+                    
+                    apDungPhanQuyen(currentUserRole);
+                    chuyenTab('tabThanhVien');
+                    if(currentUserRole === 'admin') loadUsersForAdmin();
+                }
 
             } else {
+                // Khi chưa đăng nhập hoặc vừa đăng xuất
                 loginScreen.classList.remove('hidden');
                 appScreen.classList.add('hidden');
+                pendingScreen.classList.add('hidden');
+                blockedScreen.classList.add('hidden');
             }
         });
 
@@ -111,7 +137,7 @@
                 roleDisplay.className = "text-xs font-bold bg-blue-100 text-blue-700 px-2 py-1 rounded ml-2";
                 document.querySelectorAll('.quyen-admin').forEach(e => e.classList.add('hidden'));
             } 
-            else {
+            else if (role === 'thanhvien') {
                 roleDisplay.innerText = "Thành viên";
                 roleDisplay.className = "text-xs font-bold bg-gray-200 text-gray-700 px-2 py-1 rounded ml-2";
                 document.querySelectorAll('.quyen-admin').forEach(e => e.classList.add('hidden'));
@@ -129,99 +155,88 @@
             document.getElementById(tabId.replace('tab', 'menu')).classList.add('bg-blue-900', 'border-l-4', 'border-yellow-400');
         }
 
-        // TÍNH NĂNG MỚI: XUẤT EXCEL
         window.xuatExcel = function(tableId, tenFile) {
-            // Lấy bảng gốc từ HTML
             const table = document.getElementById(tableId);
-            // Tạo một bản sao để chỉnh sửa (tránh làm mất nút thao tác trên web)
             const cloneTable = table.cloneNode(true);
-            
-            // Xóa cột cuối cùng (cột Thao tác) ở phần tiêu đề (thead)
             const ths = cloneTable.querySelectorAll('th');
             if(ths.length > 0) ths[ths.length - 1].remove();
-            
-            // Xóa cột cuối cùng (cột Thao tác) ở từng hàng dữ liệu (tbody tr)
             const trs = cloneTable.querySelectorAll('tbody tr');
             trs.forEach(tr => {
                 const tds = tr.querySelectorAll('td');
                 if(tds.length > 0) tds[tds.length - 1].remove();
             });
-
-            // Gọi thư viện SheetJS để đóng gói thành file Excel
             const wb = XLSX.utils.table_to_book(cloneTable, {sheet: "Data"});
             XLSX.writeFile(wb, tenFile + ".xlsx");
         }
 
-        // --- MODULE ADMIN: PHÂN QUYỀN ---
+        // --- MODULE ADMIN: PHÂN QUYỀN MỚI TÍCH HỢP KHÓA TÀI KHOẢN ---
         function loadUsersForAdmin() {
             onSnapshot(collection(db, "users"), (snapshot) => {
                 const bang = document.getElementById('danhSachTaiKhoan'); bang.innerHTML = '';
                 snapshot.forEach(docSnap => {
                     const u = docSnap.data();
-                    if(u.email === ADMIN_EMAIL) return; 
-                    const selectHTML = `<select onchange="doiQuyen('${docSnap.id}', this.value)" class="border rounded p-1 text-sm font-bold ${u.role==='bcn'?'text-blue-600':'text-gray-600'}"><option value="thanhvien" ${u.role==='thanhvien'?'selected':''}>Thành viên (Chỉ xem)</option><option value="bcn" ${u.role==='bcn'?'selected':''}>Ban Chủ Nhiệm (Sửa HĐ, Quỹ, ĐĐ)</option></select>`;
-                    bang.innerHTML += `<tr class="border-b"><td class="p-3 font-bold">${u.email}</td><td class="p-3">${selectHTML}</td></tr>`;
+                    if(u.email === ADMIN_EMAIL) return; // Không sửa quyền Admin
+
+                    // Màu sắc cho dropdown để dễ nhận biết trạng thái
+                    let colorClass = 'text-gray-600';
+                    if(u.role === 'choduyet') colorClass = 'text-orange-600 bg-orange-50';
+                    else if(u.role === 'bcn') colorClass = 'text-blue-600';
+                    else if(u.role === 'khoa') colorClass = 'text-red-600 bg-red-50';
+
+                    const selectHTML = `
+                        <select onchange="doiQuyen('${docSnap.id}', this.value)" class="border rounded p-1 text-sm font-bold ${colorClass} w-full max-w-xs">
+                            <option value="choduyet" ${u.role==='choduyet'?'selected':''}>Chờ phê duyệt (Không được xem gì)</option>
+                            <option value="thanhvien" ${u.role==='thanhvien'?'selected':''}>Thành viên (Chỉ xem)</option>
+                            <option value="bcn" ${u.role==='bcn'?'selected':''}>Ban Chủ Nhiệm (Toàn quyền nội dung)</option>
+                            <option value="khoa" ${u.role==='khoa'?'selected':''}>Khóa tài khoản (Cấm truy cập)</option>
+                        </select>
+                    `;
+                    bang.innerHTML += `<tr class="border-b hover:bg-gray-50"><td class="p-3 font-bold">${u.email}</td><td class="p-3">${selectHTML}</td></tr>`;
                 });
             });
         }
-        window.doiQuyen = async function(uid, newRole) { await updateDoc(doc(db, "users", uid), { role: newRole }); }
+        window.doiQuyen = async function(uid, newRole) { 
+            await updateDoc(doc(db, "users", uid), { role: newRole }); 
+        }
 
         // ==========================================
-        // MODULE 1 -> 6 
+        // MODULE 1 -> 6 (RÚT GỌN MÃ NHƯ CŨ, CHỨC NĂNG GIỮ NGUYÊN)
         // ==========================================
-        let editTVId = null;window.luuThanhVien = async function() {const t = document.getElementById('tenTV').value, g = document.getElementById('gioiTinhTV').value, s = document.getElementById('sdtTV').value, v = document.getElementById('vaiTroTV').value, tr = document.getElementById('trangThaiTV').value, n = document.getElementById('ngayThamGiaTV').value;if(!t || !n) return alert("Vui lòng nhập Họ Tên và Ngày tham gia!");let formattedDate = n;if (n.includes('-')) formattedDate = new Date(n).toLocaleDateString('vi-VN');const data = { ten: t, gioiTinh: g, sdt: s, vaiTro: v, trangThai: tr, ngayThamGia: formattedDate };try {if (editTVId) {await updateDoc(doc(db, "thanhvien", editTVId), data);alert("Đã cập nhật!");huySuaThanhVien();} else {await addDoc(collection(db, "thanhvien"), data);document.getElementById('tenTV').value = '';document.getElementById('sdtTV').value = '';alert("Đã thêm thành viên!");}} catch(e) { alert("Lỗi kết nối!"); }}
-        window.suaThanhVien = function(id, t, g, s, v, tr, n) {editTVId = id;document.getElementById('tenTV').value = t;document.getElementById('gioiTinhTV').value = g;document.getElementById('sdtTV').value = s;document.getElementById('vaiTroTV').value = v;document.getElementById('trangThaiTV').value = tr;if(n && n.includes('/')) {const parts = n.split('/');if(parts.length === 3) {document.getElementById('ngayThamGiaTV').value = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;}} else {document.getElementById('ngayThamGiaTV').value = n;}document.getElementById('btnLuuTV').innerHTML = 'Cập Nhật';document.getElementById('btnLuuTV').classList.replace('bg-blue-600', 'bg-orange-500');document.getElementById('btnHuySuaTV').classList.remove('hidden');}
-        window.huySuaThanhVien = function() {editTVId = null;document.getElementById('tenTV').value = '';document.getElementById('sdtTV').value = '';document.getElementById('btnLuuTV').innerHTML = 'Thêm Thành Viên';document.getElementById('btnLuuTV').classList.replace('bg-orange-500', 'bg-blue-600');document.getElementById('btnHuySuaTV').classList.add('hidden');}
-        window.xoaThanhVien=async function(id,ten){if(confirm(`Xóa "${ten}"?`))await deleteDoc(doc(db,"thanhvien",id));}
-        onSnapshot(collection(db,"thanhvien"),(s)=>{ const b=document.getElementById('danhSachTV');b.innerHTML='';let t=0,na=0,nu=0;let optionsTV = '<option value="">-- Chọn thành viên --</option>'; s.forEach((d)=>{ const tv=d.data();t++;if(tv.gioiTinh==='Nam')na++;else if(tv.gioiTinh==='Nữ')nu++;optionsTV += `<option value="${tv.ten}">${tv.ten}</option>`;const c=(tv.trangThai||"Đang hoạt động")==="Đang hoạt động"?"bg-green-100 text-green-700":"bg-gray-200 text-gray-700";
-            const btnThaoTac = `<td class="p-3 text-right quyen-admin whitespace-nowrap"><button onclick="suaThanhVien('${d.id}','${tv.ten}','${tv.gioiTinh}','${tv.sdt||''}','${tv.vaiTro}','${tv.trangThai||''}','${tv.ngayThamGia}')" class="text-blue-500 hover:text-blue-700 mr-2"><i class="fas fa-edit"></i></button><button onclick="xoaThanhVien('${d.id}','${tv.ten}')" class="text-red-500 hover:text-red-700"><i class="fas fa-trash-alt"></i></button></td>`;
-            b.innerHTML+=`<tr class="border-b text-sm hover:bg-gray-50"><td class="p-3">${tv.ten}</td><td class="p-3">${tv.gioiTinh}</td><td class="p-3">${tv.sdt||"---"}</td><td class="p-3"><span class="px-2 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-600">${tv.vaiTro}</span></td><td class="p-3"><span class="px-2 py-1 rounded text-xs font-semibold ${c}">${tv.trangThai||"Đang hoạt động"}</span></td><td class="p-3">${tv.ngayThamGia}</td>${btnThaoTac}</tr>`;
-        }); document.getElementById('tongTV').innerText=t;document.getElementById('tongNam').innerText=na;document.getElementById('tongNu').innerText=nu;if(document.getElementById('chonThanhVienDD')) document.getElementById('chonThanhVienDD').innerHTML = optionsTV; apDungPhanQuyen(currentUserRole); });
+        let editTVId = null;window.luuThanhVien = async function() {const t = document.getElementById('tenTV').value, g = document.getElementById('gioiTinhTV').value, s = document.getElementById('sdtTV').value, e = document.getElementById('emailTV').value, v = document.getElementById('vaiTroTV').value, tr = document.getElementById('trangThaiTV').value, n = document.getElementById('ngayThamGiaTV').value;if(!t || !n) return alert("Vui lòng nhập Họ Tên và Ngày!");let formattedDate = n;if (n.includes('-')) formattedDate = new Date(n).toLocaleDateString('vi-VN');const data = { ten: t, gioiTinh: g, sdt: s, email: e, vaiTro: v, trangThai: tr, ngayThamGia: formattedDate };try {if (editTVId) {await updateDoc(doc(db, "thanhvien", editTVId), data);alert("Đã cập nhật!");huySuaThanhVien();} else {await addDoc(collection(db, "thanhvien"), data);document.getElementById('tenTV').value = '';document.getElementById('sdtTV').value = '';document.getElementById('emailTV').value = '';alert("Đã thêm thành viên!");}} catch(err) { alert("Lỗi kết nối!"); }}
+        window.suaThanhVien = function(id, t, g, s, e, v, tr, n) {editTVId = id;document.getElementById('tenTV').value = t;document.getElementById('gioiTinhTV').value = g;document.getElementById('sdtTV').value = s;document.getElementById('emailTV').value = e; document.getElementById('vaiTroTV').value = v;document.getElementById('trangThaiTV').value = tr;if(n && n.includes('/')) {const parts = n.split('/');if(parts.length === 3) {document.getElementById('ngayThamGiaTV').value = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;}} else {document.getElementById('ngayThamGiaTV').value = n;}document.getElementById('btnLuuTV').innerHTML = 'Cập Nhật';document.getElementById('btnLuuTV').classList.replace('bg-blue-600', 'bg-orange-500');document.getElementById('btnHuySuaTV').classList.remove('hidden');}
+        window.huySuaThanhVien = function() {editTVId = null;document.getElementById('tenTV').value = '';document.getElementById('sdtTV').value = '';document.getElementById('emailTV').value = '';document.getElementById('btnLuuTV').innerHTML = 'Lưu';document.getElementById('btnLuuTV').classList.replace('bg-orange-500', 'bg-blue-600');document.getElementById('btnHuySuaTV').classList.add('hidden');}
+        window.xoaThanhVien = async function(id, ten) { if(confirm(`Xóa thành viên "${ten}"?`)) await deleteDoc(doc(db, "thanhvien", id)); }
+        onSnapshot(collection(db, "thanhvien"), (s) => {const b = document.getElementById('danhSachTV'); b.innerHTML = ''; let t=0, na=0, nu=0;let optionsTV = '<option value="">-- Chọn thành viên --</option>';s.forEach((d) => {const tv = d.data(); t++; if(tv.gioiTinh === 'Nam') na++; else if(tv.gioiTinh === 'Nữ') nu++;optionsTV += `<option value="${tv.ten}">${tv.ten}</option>`;const c = (tv.trangThai || "Đang hoạt động") === "Đang hoạt động" ? "bg-green-100 text-green-700" : "bg-gray-200 text-gray-700";const btnThaoTac = `<td class="p-3 text-right quyen-admin whitespace-nowrap"><button onclick="suaThanhVien('${d.id}','${tv.ten}','${tv.gioiTinh}','${tv.sdt||''}','${tv.email||''}','${tv.vaiTro}','${tv.trangThai||''}','${tv.ngayThamGia}')" class="text-blue-500 hover:text-blue-700 mr-2"><i class="fas fa-edit"></i></button><button onclick="xoaThanhVien('${d.id}','${tv.ten}')" class="text-red-500 hover:text-red-700"><i class="fas fa-trash-alt"></i></button></td>`;b.innerHTML += `<tr class="border-b text-sm hover:bg-gray-50"><td class="p-3 font-medium text-gray-800">${tv.ten}</td><td class="p-3">${tv.gioiTinh}</td><td class="p-3">${tv.sdt||"---"}</td><td class="p-3">${tv.email||"---"}</td><td class="p-3"><span class="px-2 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-600">${tv.vaiTro}</span></td><td class="p-3"><span class="px-2 py-1 rounded text-xs font-semibold ${c}">${tv.trangThai||"Đang hoạt động"}</span></td><td class="p-3">${tv.ngayThamGia}</td>${btnThaoTac}</tr>`;});document.getElementById('tongTV').innerText = t; document.getElementById('tongNam').innerText = na; document.getElementById('tongNu').innerText = nu;if(document.getElementById('chonThanhVienDD')) document.getElementById('chonThanhVienDD').innerHTML = optionsTV;apDungPhanQuyen(currentUserRole);});
 
         let editHDId=null;window.luuHoatDong=async function(){const d={tenHD:document.getElementById('tenHD').value,ngay:document.getElementById('ngayHD').value,diaDiem:document.getElementById('diaDiemHD').value,trangThai:document.getElementById('trangThaiHD').value,moTa:document.getElementById('moTaHD').value,timestamp:new Date().getTime()};if(!d.tenHD||!d.ngay)return alert("Nhập Tên và Ngày!");try{if(editHDId){await updateDoc(doc(db,"hoatdong",editHDId),d);huySuaHD();}else{await addDoc(collection(db,"hoatdong"),d);document.getElementById('tenHD').value='';document.getElementById('ngayHD').value='';document.getElementById('diaDiemHD').value='';document.getElementById('moTaHD').value='';}}catch(e){}}
         window.suaHoatDong=function(id,t,n,dd,tr,mt){editHDId=id;document.getElementById('tenHD').value=t;document.getElementById('ngayHD').value=n;document.getElementById('diaDiemHD').value=dd;document.getElementById('trangThaiHD').value=tr;document.getElementById('moTaHD').value=mt;document.getElementById('btnLuuHD').innerHTML='Cập Nhật';document.getElementById('btnLuuHD').classList.replace('bg-blue-600','bg-orange-500');document.getElementById('btnHuySuaHD').classList.remove('hidden');}
         window.huySuaHD=function(){editHDId=null;document.getElementById('tenHD').value='';document.getElementById('ngayHD').value='';document.getElementById('diaDiemHD').value='';document.getElementById('moTaHD').value='';document.getElementById('btnLuuHD').innerHTML='Lưu';document.getElementById('btnLuuHD').classList.replace('bg-orange-500','bg-blue-600');document.getElementById('btnHuySuaHD').classList.add('hidden');}
         window.xoaHoatDong=async function(id){if(confirm("Xóa?"))await deleteDoc(doc(db,"hoatdong",id));}
-        onSnapshot(collection(db,"hoatdong"),(s)=>{const b=document.getElementById('danhSachHD');b.innerHTML='';let t=0,dc=0,ht=0;let l=[];let optionsHD = '<option value="">-- Chọn hoạt động --</option>'; s.forEach(d=>l.push({id:d.id,...d.data()}));l.sort((x,y)=>y.timestamp-x.timestamp).forEach(hd=>{t++;if(hd.trangThai==='Đang diễn ra')dc++;if(hd.trangThai==='Hoàn thành')ht++;optionsHD += `<option value="${hd.tenHD}">${hd.tenHD} (${new Date(hd.ngay).toLocaleDateString('vi-VN')})</option>`;let c=hd.trangThai==='Đang diễn ra'?"bg-blue-100 text-blue-700":hd.trangThai==='Hoàn thành'?"bg-green-100 text-green-700":hd.trangThai==='Hủy bỏ'?"bg-red-100 text-red-700":"bg-gray-100 text-gray-700";
-            const btnThaoTac = `<td class="p-3 text-right quyen-bcn"><button onclick="suaHoatDong('${hd.id}','${hd.tenHD}','${hd.ngay}','${hd.diaDiem}','${hd.trangThai}','${hd.moTa}')" class="text-blue-500 mr-2"><i class="fas fa-edit"></i></button><button onclick="xoaHoatDong('${hd.id}')" class="text-red-500"><i class="fas fa-trash-alt"></i></button></td>`;
-            b.innerHTML+=`<tr class="border-b text-sm"><td class="p-3 font-bold">${hd.tenHD}</td><td class="p-3">${new Date(hd.ngay).toLocaleDateString('vi-VN')}</td><td class="p-3">${hd.diaDiem||"---"}</td><td class="p-3"><span class="px-2 py-1 rounded text-xs font-bold ${c}">${hd.trangThai}</span></td><td class="p-3 truncate max-w-xs">${hd.moTa}</td>${btnThaoTac}</tr>`;
-        });document.getElementById('tongHD').innerText=t;document.getElementById('hdDangChay').innerText=dc;document.getElementById('hdHoanThanh').innerText=ht;if(document.getElementById('chonHoatDongDD')) document.getElementById('chonHoatDongDD').innerHTML = optionsHD; apDungPhanQuyen(currentUserRole); });
+        onSnapshot(collection(db,"hoatdong"),(s)=>{const b=document.getElementById('danhSachHD');b.innerHTML='';let t=0,dc=0,ht=0;let l=[];let optionsHD = '<option value="">-- Chọn hoạt động --</option>'; s.forEach(d=>l.push({id:d.id,...d.data()}));l.sort((x,y)=>y.timestamp-x.timestamp).forEach(hd=>{t++;if(hd.trangThai==='Đang diễn ra')dc++;if(hd.trangThai==='Hoàn thành')ht++;optionsHD += `<option value="${hd.tenHD}">${hd.tenHD} (${new Date(hd.ngay).toLocaleDateString('vi-VN')})</option>`;let c=hd.trangThai==='Đang diễn ra'?"bg-blue-100 text-blue-700":hd.trangThai==='Hoàn thành'?"bg-green-100 text-green-700":hd.trangThai==='Hủy bỏ'?"bg-red-100 text-red-700":"bg-gray-100 text-gray-700";const btnThaoTac = `<td class="p-3 text-right quyen-bcn"><button onclick="suaHoatDong('${hd.id}','${hd.tenHD}','${hd.ngay}','${hd.diaDiem}','${hd.trangThai}','${hd.moTa}')" class="text-blue-500 mr-2"><i class="fas fa-edit"></i></button><button onclick="xoaHoatDong('${hd.id}')" class="text-red-500"><i class="fas fa-trash-alt"></i></button></td>`;b.innerHTML+=`<tr class="border-b text-sm"><td class="p-3 font-bold">${hd.tenHD}</td><td class="p-3">${new Date(hd.ngay).toLocaleDateString('vi-VN')}</td><td class="p-3">${hd.diaDiem||"---"}</td><td class="p-3"><span class="px-2 py-1 rounded text-xs font-bold ${c}">${hd.trangThai}</span></td><td class="p-3 truncate max-w-xs">${hd.moTa}</td>${btnThaoTac}</tr>`;});document.getElementById('tongHD').innerText=t;document.getElementById('hdDangChay').innerText=dc;document.getElementById('hdHoanThanh').innerText=ht;if(document.getElementById('chonHoatDongDD')) document.getElementById('chonHoatDongDD').innerHTML = optionsHD; apDungPhanQuyen(currentUserRole); });
 
         let eQ=null;window.luuQuy=async function(){const d={loai:document.getElementById('loaiGD').value,soTien:parseInt(document.getElementById('soTienGD').value),ngay:document.getElementById('ngayGD').value,noiDung:document.getElementById('noiDungGD').value,nguoiGD:document.getElementById('nguoiGD').value,timestamp:new Date().getTime()};if(!d.soTien||!d.noiDung)return;try{if(eQ){await updateDoc(doc(db,"quynhom",eQ),d);huySuaQuy();}else{await addDoc(collection(db,"quynhom"),d);document.getElementById('soTienGD').value='';document.getElementById('noiDungGD').value='';document.getElementById('nguoiGD').value='';}}catch(e){}}
         window.suaQuy=function(id,l,t,n,nd,ng){eQ=id;document.getElementById('loaiGD').value=l;document.getElementById('soTienGD').value=t;document.getElementById('ngayGD').value=n;document.getElementById('noiDungGD').value=nd;document.getElementById('nguoiGD').value=ng;document.getElementById('btnLuuQuy').innerHTML='Cập Nhật';document.getElementById('btnLuuQuy').classList.replace('bg-blue-600','bg-orange-500');document.getElementById('btnHuySuaQuy').classList.remove('hidden');}
         window.huySuaQuy=function(){eQ=null;document.getElementById('soTienGD').value='';document.getElementById('noiDungGD').value='';document.getElementById('nguoiGD').value='';document.getElementById('btnLuuQuy').innerHTML='Lưu';document.getElementById('btnLuuQuy').classList.replace('bg-orange-500','bg-blue-600');document.getElementById('btnHuySuaQuy').classList.add('hidden');}
         window.xoaQuy=async function(id){if(confirm("Xóa?"))await deleteDoc(doc(db,"quynhom",id));}
-        onSnapshot(collection(db,"quynhom"),(s)=>{const b=document.getElementById('danhSachGD');b.innerHTML='';let thu=0,chi=0;let l=[];s.forEach(d=>l.push({id:d.id,...d.data()}));l.sort((x,y)=>y.timestamp-x.timestamp).forEach(g=>{if(g.loai==='Thu')thu+=g.soTien;else chi+=g.soTien;
-            const btnThaoTac = `<td class="p-3 text-right quyen-bcn"><button onclick="suaQuy('${g.id}','${g.loai}',${g.soTien},'${g.ngay}','${g.noiDung}','${g.nguoiGD}')" class="text-blue-500 mr-2"><i class="fas fa-edit"></i></button><button onclick="xoaQuy('${g.id}')" class="text-red-500"><i class="fas fa-trash-alt"></i></button></td>`;
-            b.innerHTML+=`<tr class="border-b text-sm"><td class="p-3">${new Date(g.ngay).toLocaleDateString('vi-VN')}</td><td class="p-3"><span class="px-2 py-1 rounded font-bold ${g.loai==='Thu'?'bg-green-100 text-green-700':'bg-red-100 text-red-700'}">${g.loai}</span></td><td class="p-3 font-bold ${g.loai==='Thu'?'text-green-600':'text-red-600'}">${(g.loai==='Thu'?'+':'-')+g.soTien.toLocaleString()} đ</td><td class="p-3">${g.noiDung}</td><td class="p-3">${g.nguoiGD||'---'}</td>${btnThaoTac}</tr>`;
-        });document.getElementById('tongThu').innerText=thu.toLocaleString()+' đ';document.getElementById('tongChi').innerText=chi.toLocaleString()+' đ';document.getElementById('soDu').innerText=(thu-chi).toLocaleString()+' đ'; apDungPhanQuyen(currentUserRole); });
+        onSnapshot(collection(db,"quynhom"),(s)=>{const b=document.getElementById('danhSachGD');b.innerHTML='';let thu=0,chi=0;let l=[];s.forEach(d=>l.push({id:d.id,...d.data()}));l.sort((x,y)=>y.timestamp-x.timestamp).forEach(g=>{if(g.loai==='Thu')thu+=g.soTien;else chi+=g.soTien;const btnThaoTac = `<td class="p-3 text-right quyen-bcn"><button onclick="suaQuy('${g.id}','${g.loai}',${g.soTien},'${g.ngay}','${g.noiDung}','${g.nguoiGD}')" class="text-blue-500 mr-2"><i class="fas fa-edit"></i></button><button onclick="xoaQuy('${g.id}')" class="text-red-500"><i class="fas fa-trash-alt"></i></button></td>`;b.innerHTML+=`<tr class="border-b text-sm"><td class="p-3">${new Date(g.ngay).toLocaleDateString('vi-VN')}</td><td class="p-3"><span class="px-2 py-1 rounded font-bold ${g.loai==='Thu'?'bg-green-100 text-green-700':'bg-red-100 text-red-700'}">${g.loai}</span></td><td class="p-3 font-bold ${g.loai==='Thu'?'text-green-600':'text-red-600'}">${(g.loai==='Thu'?'+':'-')+g.soTien.toLocaleString()} đ</td><td class="p-3">${g.noiDung}</td><td class="p-3">${g.nguoiGD||'---'}</td>${btnThaoTac}</tr>`;});document.getElementById('tongThu').innerText=thu.toLocaleString()+' đ';document.getElementById('tongChi').innerText=chi.toLocaleString()+' đ';document.getElementById('soDu').innerText=(thu-chi).toLocaleString()+' đ'; apDungPhanQuyen(currentUserRole); });
 
         let editVBId=null;window.luuVanBan=async function(){const s=document.getElementById('soHieuVB').value.trim();const d={soHieuVB:s,tenVB:document.getElementById('tenVB').value,loaiVB:document.getElementById('loaiVB').value,ngayVB:document.getElementById('ngayVB').value,nguoiKy:document.getElementById('nguoiKyVB').value,linkVB:document.getElementById('linkVB').value,timestamp:new Date().getTime()};if(!s||!d.tenVB||!d.linkVB)return alert("Nhập Số hiệu, Tên và Link!");try{const q=query(collection(db,"vanban"),where("soHieuVB","==",s));const qs=await getDocs(q);let dup=false;qs.forEach((doc)=>{if(editVBId!==doc.id)dup=true;});if(dup)return alert(`Số hiệu ${s} đã tồn tại!`);if(editVBId){await updateDoc(doc(db,"vanban",editVBId),d);document.getElementById('btnHuySuaVB').click();}else{await addDoc(collection(db,"vanban"),d);document.getElementById('soHieuVB').value='';document.getElementById('tenVB').value='';document.getElementById('linkVB').value='';}}catch(e){}}
         window.suaVanBan=function(id,s,t,l,n,nk,lv){editVBId=id;document.getElementById('soHieuVB').value=s;document.getElementById('tenVB').value=t;document.getElementById('loaiVB').value=l;document.getElementById('ngayVB').value=n;document.getElementById('nguoiKyVB').value=nk;document.getElementById('linkVB').value=lv;document.getElementById('btnLuuVB').innerHTML='Cập Nhật';document.getElementById('btnLuuVB').classList.replace('bg-gray-800','bg-orange-500');document.getElementById('btnHuySuaVB').classList.remove('hidden');}
         window.huySuaVB=function(){editVBId=null;document.getElementById('soHieuVB').value='';document.getElementById('tenVB').value='';document.getElementById('linkVB').value='';document.getElementById('btnLuuVB').innerHTML='Lưu';document.getElementById('btnLuuVB').classList.replace('bg-orange-500','bg-gray-800');document.getElementById('btnHuySuaVB').classList.add('hidden');}
         window.xoaVanBan=async function(id){if(confirm("Xóa?"))await deleteDoc(doc(db,"vanban",id));}
-        onSnapshot(collection(db,"vanban"),(s)=>{const b=document.getElementById('danhSachVB');b.innerHTML='';let t=0,kh=0,bb=0;let l=[];s.forEach(d=>l.push({id:d.id,...d.data()}));l.sort((x,y)=>y.timestamp-x.timestamp).forEach(v=>{t++;if(v.loaiVB==='Kế hoạch')kh++;if(v.loaiVB==='Biên bản')bb++;const lk=v.linkVB.startsWith('http')?`<a href="${v.linkVB}" target="_blank" class="text-blue-600 hover:underline">Xem</a>`:`<span class="text-red-500">Lỗi link</span>`;
-            const btnThaoTac = `<td class="p-3 text-right quyen-admin whitespace-nowrap"><button onclick="suaVanBan('${v.id}','${v.soHieuVB||''}','${v.tenVB}','${v.loaiVB}','${v.ngayVB}','${v.nguoiKy}','${v.linkVB}')" class="text-blue-500 mr-2"><i class="fas fa-edit"></i></button><button onclick="xoaVanBan('${v.id}')" class="text-red-500"><i class="fas fa-trash-alt"></i></button></td>`;
-            b.innerHTML+=`<tr class="border-b text-sm"><td class="p-3 font-bold text-blue-800">${v.soHieuVB||'---'}</td><td class="p-3 font-medium">${v.tenVB}</td><td class="p-3"><span class="px-2 py-1 rounded bg-gray-200 text-xs">${v.loaiVB}</span></td><td class="p-3">${v.ngayVB?new Date(v.ngayVB).toLocaleDateString('vi-VN'):'---'}</td><td class="p-3">${v.nguoiKy||'---'}</td><td class="p-3 text-center">${lk}</td>${btnThaoTac}</tr>`;
-        });document.getElementById('tongVB').innerText=t;document.getElementById('tongKeHoach').innerText=kh;document.getElementById('tongBienBan').innerText=bb; apDungPhanQuyen(currentUserRole); });
+        onSnapshot(collection(db,"vanban"),(s)=>{const b=document.getElementById('danhSachVB');b.innerHTML='';let t=0,kh=0,bb=0;let l=[];s.forEach(d=>l.push({id:d.id,...d.data()}));l.sort((x,y)=>y.timestamp-x.timestamp).forEach(v=>{t++;if(v.loaiVB==='Kế hoạch')kh++;if(v.loaiVB==='Biên bản')bb++;const lk=v.linkVB.startsWith('http')?`<a href="${v.linkVB}" target="_blank" class="text-blue-600 hover:underline">Xem</a>`:`<span class="text-red-500">Lỗi link</span>`;const btnThaoTac = `<td class="p-3 text-right quyen-admin whitespace-nowrap"><button onclick="suaVanBan('${v.id}','${v.soHieuVB||''}','${v.tenVB}','${v.loaiVB}','${v.ngayVB}','${v.nguoiKy}','${v.linkVB}')" class="text-blue-500 mr-2"><i class="fas fa-edit"></i></button><button onclick="xoaVanBan('${v.id}')" class="text-red-500"><i class="fas fa-trash-alt"></i></button></td>`;b.innerHTML+=`<tr class="border-b text-sm"><td class="p-3 font-bold text-blue-800">${v.soHieuVB||'---'}</td><td class="p-3 font-medium">${v.tenVB}</td><td class="p-3"><span class="px-2 py-1 rounded bg-gray-200 text-xs">${v.loaiVB}</span></td><td class="p-3">${v.ngayVB?new Date(v.ngayVB).toLocaleDateString('vi-VN'):'---'}</td><td class="p-3">${v.nguoiKy||'---'}</td><td class="p-3 text-center">${lk}</td>${btnThaoTac}</tr>`;});document.getElementById('tongVB').innerText=t;document.getElementById('tongKeHoach').innerText=kh;document.getElementById('tongBienBan').innerText=bb; apDungPhanQuyen(currentUserRole); });
 
         let editGCNId=null;window.luuGCN=async function(){const s=document.getElementById('soHieuGCN').value.trim();const d={soHieuGCN:s,nguoiNhan:document.getElementById('nguoiNhanGCN').value,lyDo:document.getElementById('lyDoGCN').value,ngayCap:document.getElementById('ngayCapGCN').value,trangThai:document.getElementById('trangThaiGCN').value,linkGCN:document.getElementById('linkGCN').value,timestamp:new Date().getTime()};if(!s||!d.nguoiNhan||!d.lyDo)return alert("Nhập đủ thông tin!");try{const q=query(collection(db,"gcn"),where("soHieuGCN","==",s));const qs=await getDocs(q);let dup=false;qs.forEach((doc)=>{if(editGCNId!==doc.id)dup=true;});if(dup)return alert(`Số GCN ${s} đã tồn tại!`);if(editGCNId){await updateDoc(doc(db,"gcn",editGCNId),d);document.getElementById('btnHuySuaGCN').click();}else{await addDoc(collection(db,"gcn"),d);document.getElementById('soHieuGCN').value='';document.getElementById('nguoiNhanGCN').value='';document.getElementById('lyDoGCN').value='';}}catch(e){}}
         window.suaGCN=function(id,s,n,l,ng,tr,lk){editGCNId=id;document.getElementById('soHieuGCN').value=s;document.getElementById('nguoiNhanGCN').value=n;document.getElementById('lyDoGCN').value=l;document.getElementById('ngayCapGCN').value=ng;document.getElementById('trangThaiGCN').value=tr;document.getElementById('linkGCN').value=lk;document.getElementById('btnLuuGCN').innerHTML='Cập Nhật';document.getElementById('btnLuuGCN').classList.replace('bg-yellow-600','bg-orange-500');document.getElementById('btnHuySuaGCN').classList.remove('hidden');}
         window.huySuaGCN=function(){editGCNId=null;document.getElementById('soHieuGCN').value='';document.getElementById('nguoiNhanGCN').value='';document.getElementById('lyDoGCN').value='';document.getElementById('linkGCN').value='';document.getElementById('btnLuuGCN').innerHTML='Lưu';document.getElementById('btnLuuGCN').classList.replace('bg-orange-500','bg-yellow-600');document.getElementById('btnHuySuaGCN').classList.add('hidden');}
         window.xoaGCN=async function(id){if(confirm("Xóa?"))await deleteDoc(doc(db,"gcn",id));}
-        onSnapshot(collection(db,"gcn"),(s)=>{const b=document.getElementById('danhSachGCN');b.innerHTML='';let t=0,xl=0,dt=0;let l=[];s.forEach(d=>l.push({id:d.id,...d.data()}));l.sort((x,y)=>y.timestamp-x.timestamp).forEach(g=>{t++;if(g.trangThai==='Đang xử lý')xl++;if(g.trangThai==='Đã trao')dt++;let c=g.trangThai==='Đã in'?"bg-blue-100 text-blue-700":g.trangThai==='Đã trao'?"bg-green-100 text-green-700":"bg-orange-100 text-orange-700";const lk=(g.linkGCN&&g.linkGCN.startsWith('http'))?`<a href="${g.linkGCN}" target="_blank" class="text-blue-500 hover:underline">Xem</a>`:`<span class="text-gray-400">---</span>`;
-            const btnThaoTac = `<td class="p-3 text-right quyen-admin whitespace-nowrap"><button onclick="suaGCN('${g.id}','${g.soHieuGCN||''}','${g.nguoiNhan}','${g.lyDo}','${g.ngayCap}','${g.trangThai}','${g.linkGCN||''}')" class="text-blue-500 mr-2"><i class="fas fa-edit"></i></button><button onclick="xoaGCN('${g.id}')" class="text-red-500"><i class="fas fa-trash-alt"></i></button></td>`;
-            b.innerHTML+=`<tr class="border-b text-sm"><td class="p-3 font-bold text-yellow-700">${g.soHieuGCN||'---'}</td><td class="p-3 font-bold">${g.nguoiNhan}</td><td class="p-3 truncate max-w-xs">${g.lyDo}</td><td class="p-3">${g.ngayCap?new Date(g.ngayCap).toLocaleDateString('vi-VN'):'---'}</td><td class="p-3"><span class="px-2 py-1 rounded text-xs font-bold ${c}">${g.trangThai}</span></td><td class="p-3 text-center">${lk}</td>${btnThaoTac}</tr>`;
-        });document.getElementById('tongGCN').innerText=t;document.getElementById('gcnDangXuLy').innerText=xl;document.getElementById('gcnDaTrao').innerText=dt; apDungPhanQuyen(currentUserRole); });
+        onSnapshot(collection(db,"gcn"),(s)=>{const b=document.getElementById('danhSachGCN');b.innerHTML='';let t=0,xl=0,dt=0;let l=[];s.forEach(d=>l.push({id:d.id,...d.data()}));l.sort((x,y)=>y.timestamp-x.timestamp).forEach(g=>{t++;if(g.trangThai==='Đang xử lý')xl++;if(g.trangThai==='Đã trao')dt++;let c=g.trangThai==='Đã in'?"bg-blue-100 text-blue-700":g.trangThai==='Đã trao'?"bg-green-100 text-green-700":"bg-orange-100 text-orange-700";const lk=(g.linkGCN&&g.linkGCN.startsWith('http'))?`<a href="${g.linkGCN}" target="_blank" class="text-blue-500 hover:underline">Xem</a>`:`<span class="text-gray-400">---</span>`;const btnThaoTac = `<td class="p-3 text-right quyen-admin whitespace-nowrap"><button onclick="suaGCN('${g.id}','${g.soHieuGCN||''}','${g.nguoiNhan}','${g.lyDo}','${g.ngayCap}','${g.trangThai}','${g.linkGCN||''}')" class="text-blue-500 mr-2"><i class="fas fa-edit"></i></button><button onclick="xoaGCN('${g.id}')" class="text-red-500"><i class="fas fa-trash-alt"></i></button></td>`;b.innerHTML+=`<tr class="border-b text-sm"><td class="p-3 font-bold text-yellow-700">${g.soHieuGCN||'---'}</td><td class="p-3 font-bold">${g.nguoiNhan}</td><td class="p-3 truncate max-w-xs">${g.lyDo}</td><td class="p-3">${g.ngayCap?new Date(g.ngayCap).toLocaleDateString('vi-VN'):'---'}</td><td class="p-3"><span class="px-2 py-1 rounded text-xs font-bold ${c}">${g.trangThai}</span></td><td class="p-3 text-center">${lk}</td>${btnThaoTac}</tr>`;});document.getElementById('tongGCN').innerText=t;document.getElementById('gcnDangXuLy').innerText=xl;document.getElementById('gcnDaTrao').innerText=dt; apDungPhanQuyen(currentUserRole); });
 
         let editDDId = null;window.luuDiemDanh = async function() {const data = { hoatDong: document.getElementById('chonHoatDongDD').value, thanhVien: document.getElementById('chonThanhVienDD').value, danhGia: document.getElementById('mucDoDD').value, ghiChu: document.getElementById('ghiChuDD').value, timestamp: new Date().getTime() };if(!data.hoatDong || !data.thanhVien) return alert("Chọn Hoạt động và Thành viên!");try { if (editDDId) { await updateDoc(doc(db, "diemdanh", editDDId), data); huySuaDiemDanh(); } else { await addDoc(collection(db, "diemdanh"), data); document.getElementById('chonThanhVienDD').value = ''; document.getElementById('ghiChuDD').value = ''; } } catch (e) {}}
         window.suaDiemDanh = function(id, hd, tv, dg, gc) { editDDId = id; document.getElementById('chonHoatDongDD').value = hd; document.getElementById('chonThanhVienDD').value = tv; document.getElementById('mucDoDD').value = dg; document.getElementById('ghiChuDD').value = gc; document.getElementById('btnLuuDD').innerHTML = '<i class="fas fa-check mr-2"></i> Cập Nhật'; document.getElementById('btnLuuDD').classList.replace('bg-indigo-600', 'bg-orange-500'); document.getElementById('btnHuySuaDD').classList.remove('hidden'); }
         window.huySuaDiemDanh = function() { editDDId = null; document.getElementById('chonThanhVienDD').value = ''; document.getElementById('ghiChuDD').value = ''; document.getElementById('btnLuuDD').innerHTML = '<i class="fas fa-save mr-2"></i> Lưu'; document.getElementById('btnLuuDD').classList.replace('bg-orange-500', 'bg-indigo-600'); document.getElementById('btnHuySuaDD').classList.add('hidden'); }
         window.xoaDiemDanh = async function(id) { if(confirm("Xóa bản ghi này?")) await deleteDoc(doc(db, "diemdanh", id)); }
-        onSnapshot(collection(db, "diemdanh"), (snapshot) => {const bang = document.getElementById('danhSachDD'); bang.innerHTML = ''; let tongLuot = 0, xuatSac = 0; let list = []; snapshot.forEach(d => list.push({id: d.id, ...d.data()}));list.sort((a,b) => b.timestamp - a.timestamp).forEach(dd => { tongLuot++; if(dd.danhGia === 'Hoàn thành xuất sắc') xuatSac++; let color = dd.danhGia === 'Hoàn thành xuất sắc' ? "bg-green-100 text-green-700" : dd.danhGia === 'Hoàn thành tốt' ? "bg-blue-100 text-blue-700" : dd.danhGia === 'Đạt' ? "bg-yellow-100 text-yellow-700" : "bg-red-100 text-red-700"; 
-            const btnThaoTac = `<td class="p-3 text-right space-x-2 whitespace-nowrap quyen-bcn"><button onclick="suaDiemDanh('${dd.id}','${dd.hoatDong}','${dd.thanhVien}','${dd.danhGia}','${dd.ghiChu||''}')" class="text-blue-500 hover:text-blue-700"><i class="fas fa-edit"></i></button><button onclick="xoaDiemDanh('${dd.id}')" class="text-red-500 hover:text-red-700"><i class="fas fa-trash-alt"></i></button></td>`;
-            bang.innerHTML += `<tr class="border-b text-sm hover:bg-gray-50"><td class="p-3 font-medium text-gray-800">${dd.hoatDong}</td><td class="p-3 font-bold text-indigo-700">${dd.thanhVien}</td><td class="p-3"><span class="px-2 py-1 rounded text-xs font-bold ${color}">${dd.danhGia}</span></td><td class="p-3 text-gray-600">${dd.ghiChu || '---'}</td>${btnThaoTac}</tr>`; 
-        }); document.getElementById('tongLuotDD').innerText = tongLuot; document.getElementById('luotXuatSac').innerText = xuatSac; apDungPhanQuyen(currentUserRole); });
+        onSnapshot(collection(db, "diemdanh"), (snapshot) => {const bang = document.getElementById('danhSachDD'); bang.innerHTML = ''; let tongLuot = 0, xuatSac = 0; let list = []; snapshot.forEach(d => list.push({id: d.id, ...d.data()}));list.sort((a,b) => b.timestamp - a.timestamp).forEach(dd => { tongLuot++; if(dd.danhGia === 'Hoàn thành xuất sắc') xuatSac++; let color = dd.danhGia === 'Hoàn thành xuất sắc' ? "bg-green-100 text-green-700" : dd.danhGia === 'Hoàn thành tốt' ? "bg-blue-100 text-blue-700" : dd.danhGia === 'Đạt' ? "bg-yellow-100 text-yellow-700" : "bg-red-100 text-red-700"; const btnThaoTac = `<td class="p-3 text-right space-x-2 whitespace-nowrap quyen-bcn"><button onclick="suaDiemDanh('${dd.id}','${dd.hoatDong}','${dd.thanhVien}','${dd.danhGia}','${dd.ghiChu||''}')" class="text-blue-500 hover:text-blue-700"><i class="fas fa-edit"></i></button><button onclick="xoaDiemDanh('${dd.id}')" class="text-red-500 hover:text-red-700"><i class="fas fa-trash-alt"></i></button></td>`;bang.innerHTML += `<tr class="border-b text-sm hover:bg-gray-50"><td class="p-3 font-medium text-gray-800">${dd.hoatDong}</td><td class="p-3 font-bold text-indigo-700">${dd.thanhVien}</td><td class="p-3"><span class="px-2 py-1 rounded text-xs font-bold ${color}">${dd.danhGia}</span></td><td class="p-3 text-gray-600">${dd.ghiChu || '---'}</td>${btnThaoTac}</tr>`; }); document.getElementById('tongLuotDD').innerText = tongLuot; document.getElementById('luotXuatSac').innerText = xuatSac; apDungPhanQuyen(currentUserRole); });
     </script>
 </head>
 <body class="bg-gray-50 flex h-screen overflow-hidden text-gray-800">
@@ -239,6 +254,24 @@
 
             <button onclick="dangNhap()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded mb-3 transition shadow-md">ĐĂNG NHẬP</button>
             <p class="text-xs text-gray-400">Chưa có tài khoản? <button onclick="dangKý()" class="text-blue-600 font-bold hover:underline">Đăng ký ngay</button></p>
+        </div>
+    </div>
+
+    <div id="pending-screen" class="hidden w-full h-screen flex items-center justify-center bg-gray-100 absolute z-40">
+        <div class="bg-white p-10 rounded-xl shadow-lg w-[500px] text-center border-t-4 border-orange-500">
+            <i class="fas fa-user-clock text-6xl text-orange-400 mb-4"></i>
+            <h2 class="text-2xl font-bold text-gray-800 mb-2">Đang chờ phê duyệt</h2>
+            <p class="text-gray-600 mb-6">Tài khoản của bạn đã được ghi nhận nhưng hiện chưa có quyền truy cập dữ liệu Hội Thiện Nguyện.<br><br>Vui lòng liên hệ Ban Chủ Nhiệm để được cấp quyền.</p>
+            <button onclick="dangXuat()" class="bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold py-2 px-6 rounded transition">Quay lại Đăng nhập</button>
+        </div>
+    </div>
+
+    <div id="blocked-screen" class="hidden w-full h-screen flex items-center justify-center bg-gray-100 absolute z-40">
+        <div class="bg-white p-10 rounded-xl shadow-lg w-[500px] text-center border-t-4 border-red-600">
+            <i class="fas fa-user-slash text-6xl text-red-500 mb-4"></i>
+            <h2 class="text-2xl font-bold text-gray-800 mb-2">Tài khoản bị khóa</h2>
+            <p class="text-gray-600 mb-6">Tài khoản này đã bị đình chỉ quyền truy cập vào hệ thống nội bộ của Câu Lạc Bộ.</p>
+            <button onclick="dangXuat()" class="bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold py-2 px-6 rounded transition">Quay lại Đăng nhập</button>
         </div>
     </div>
 
@@ -267,19 +300,33 @@
         </aside>
 
         <main class="flex-1 flex flex-col h-screen overflow-hidden bg-gray-100">
-            
             <div id="tabThanhVien" class="flex flex-col flex-1 overflow-y-auto">
                 <header class="h-16 bg-white shadow flex items-center px-6 shrink-0 font-semibold text-lg"><i class="fas fa-user-friends mr-2 text-blue-600"></i> Quản Lý Thành Viên</header>
                 <div class="p-6 space-y-6">
-                    <div class="quyen-admin bg-white rounded-lg shadow p-6 border-t-4 border-blue-500"><div class="grid grid-cols-1 md:grid-cols-4 gap-4"><div><label class="block text-xs font-bold mb-1">Họ Tên *</label><input type="text" id="tenTV" class="w-full border rounded p-2 text-sm"></div><div><label class="block text-xs font-bold mb-1">Giới tính</label><select id="gioiTinhTV" class="w-full border rounded p-2 text-sm"><option>Nam</option><option>Nữ</option></select></div><div><label class="block text-xs font-bold mb-1">SĐT</label><input type="text" id="sdtTV" class="w-full border rounded p-2 text-sm"></div><div><label class="block text-xs font-bold mb-1">Vai Trò</label><select id="vaiTroTV" class="w-full border rounded p-2 text-sm"><option>Tình nguyện viên</option><option>Ban Chủ Nhiệm</option></select></div><div><label class="block text-xs font-bold mb-1">Trạng thái</label><select id="trangThaiTV" class="w-full border rounded p-2 text-sm"><option>Đang hoạt động</option><option>Tạm nghỉ</option></select></div><div><label class="block text-xs font-bold mb-1">Ngày tham gia *</label><input type="date" id="ngayThamGiaTV" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-2 flex items-end space-x-2"><button id="btnHuySuaTV" onclick="huySuaThanhVien()" class="hidden w-1/3 bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 rounded text-sm shadow transition">Hủy</button><button id="btnLuuTV" onclick="luuThanhVien()" class="flex-1 w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded text-sm shadow transition">Thêm Thành Viên</button></div></div></div>
+                    <div class="quyen-admin bg-white rounded-lg shadow p-6 border-t-4 border-blue-500">
+                        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                            <div><label class="block text-xs font-bold mb-1">Họ Tên *</label><input type="text" id="tenTV" class="w-full border rounded p-2 text-sm"></div>
+                            <div><label class="block text-xs font-bold mb-1">Giới tính</label><select id="gioiTinhTV" class="w-full border rounded p-2 text-sm"><option>Nam</option><option>Nữ</option></select></div>
+                            <div><label class="block text-xs font-bold mb-1">SĐT</label><input type="text" id="sdtTV" class="w-full border rounded p-2 text-sm"></div>
+                            <div><label class="block text-xs font-bold mb-1">Email</label><input type="email" id="emailTV" class="w-full border rounded p-2 text-sm"></div>
+                            
+                            <div><label class="block text-xs font-bold mb-1">Vai Trò</label><select id="vaiTroTV" class="w-full border rounded p-2 text-sm"><option>Tình nguyện viên</option><option>Ban Chủ Nhiệm</option></select></div>
+                            <div><label class="block text-xs font-bold mb-1">Trạng thái</label><select id="trangThaiTV" class="w-full border rounded p-2 text-sm"><option>Đang hoạt động</option><option>Tạm nghỉ</option></select></div>
+                            <div><label class="block text-xs font-bold mb-1">Ngày tham gia *</label><input type="date" id="ngayThamGiaTV" class="w-full border rounded p-2 text-sm"></div>
+                            
+                            <div class="flex items-end space-x-2">
+                                <button id="btnHuySuaTV" onclick="huySuaThanhVien()" class="hidden w-1/3 bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 rounded text-sm shadow transition">Hủy</button>
+                                <button id="btnLuuTV" onclick="luuThanhVien()" class="flex-1 w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded text-sm shadow transition">Lưu</button>
+                            </div>
+                        </div>
+                    </div>
                     <div class="grid grid-cols-3 gap-6"><div class="bg-white rounded shadow p-4 border-l-4 border-blue-500 text-sm flex justify-between"><span>Tổng</span> <strong id="tongTV" class="text-xl">0</strong></div><div class="bg-white rounded shadow p-4 border-l-4 border-indigo-500 text-sm flex justify-between"><span>Nam</span> <strong id="tongNam" class="text-xl">0</strong></div><div class="bg-white rounded shadow p-4 border-l-4 border-pink-500 text-sm flex justify-between"><span>Nữ</span> <strong id="tongNu" class="text-xl">0</strong></div></div>
-                    
                     <div class="bg-white rounded-lg shadow p-6">
                         <div class="flex justify-between items-center mb-4">
                             <h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3>
                             <button onclick="xuatExcel('bangThanhVien', 'DanhSachThanhVien')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button>
                         </div>
-                        <table id="bangThanhVien" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Họ Tên</th><th class="p-3">Giới tính</th><th class="p-3">SĐT</th><th class="p-3">Vai Trò</th><th class="p-3">Trạng thái</th><th class="p-3">Ngày TG</th><th class="p-3 text-right quyen-admin">Thao tác</th></thead><tbody id="danhSachTV"></tbody></table>
+                        <table id="bangThanhVien" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Họ Tên</th><th class="p-3">Giới tính</th><th class="p-3">SĐT</th><th class="p-3">Email</th><th class="p-3">Vai Trò</th><th class="p-3">Trạng thái</th><th class="p-3">Ngày TG</th><th class="p-3 text-right quyen-admin">Thao tác</th></thead><tbody id="danhSachTV"></tbody></table>
                     </div>
                 </div>
             </div>
@@ -289,14 +336,7 @@
                 <div class="p-6 space-y-6">
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-6"><div class="bg-white rounded shadow p-5 border-b-4 border-gray-400 text-center"><h3 class="text-gray-500 text-xs font-bold uppercase">Tổng</h3><p id="tongHD" class="text-2xl font-bold">0</p></div><div class="bg-white rounded shadow p-5 border-b-4 border-blue-500 text-center"><h3 class="text-gray-500 text-xs font-bold uppercase">Đang Diễn Ra</h3><p id="hdDangChay" class="text-2xl font-bold text-blue-600">0</p></div><div class="bg-white rounded shadow p-5 border-b-4 border-green-500 text-center"><h3 class="text-gray-500 text-xs font-bold uppercase">Đã Hoàn Thành</h3><p id="hdHoanThanh" class="text-2xl font-bold text-green-600">0</p></div></div>
                     <div class="quyen-bcn bg-white rounded-lg shadow p-6 border-t-4 border-indigo-500"><div class="grid grid-cols-1 md:grid-cols-4 gap-4"><div class="md:col-span-2"><label class="block text-xs font-bold mb-1">Tên *</label><input type="text" id="tenHD" class="w-full border rounded p-2 text-sm"></div><div><label class="block text-xs font-bold mb-1">Ngày *</label><input type="date" id="ngayHD" class="w-full border rounded p-2 text-sm"></div><div><label class="block text-xs font-bold mb-1">Trạng thái</label><select id="trangThaiHD" class="w-full border rounded p-2 text-sm"><option value="Sắp diễn ra">Sắp diễn ra</option><option value="Đang diễn ra">Đang diễn ra</option><option value="Hoàn thành">Hoàn thành</option><option value="Hủy bỏ">Hủy bỏ</option></select></div><div class="md:col-span-4"><label class="block text-xs font-bold mb-1">Địa điểm</label><input type="text" id="diaDiemHD" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-4"><label class="block text-xs font-bold mb-1">Mô tả</label><input type="text" id="moTaHD" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-4 flex justify-end space-x-3"><button id="btnHuySuaHD" onclick="huySuaHD()" class="hidden bg-gray-500 text-white font-bold py-2 px-6 rounded">Hủy</button><button id="btnLuuHD" onclick="luuHoatDong()" class="bg-blue-600 text-white font-bold py-2 px-8 rounded">Lưu</button></div></div></div>
-                    
-                    <div class="bg-white rounded-lg shadow p-6">
-                        <div class="flex justify-between items-center mb-4">
-                            <h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3>
-                            <button onclick="xuatExcel('bangHoatDong', 'DanhSachHoatDong')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button>
-                        </div>
-                        <table id="bangHoatDong" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Sự Kiện</th><th class="p-3">Ngày</th><th class="p-3">Địa Điểm</th><th class="p-3">Trạng thái</th><th class="p-3">Mô tả</th><th class="p-3 text-right quyen-bcn">Thao tác</th></thead><tbody id="danhSachHD"></tbody></table>
-                    </div>
+                    <div class="bg-white rounded-lg shadow p-6"><div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3><button onclick="xuatExcel('bangHoatDong', 'DanhSachHoatDong')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button></div><table id="bangHoatDong" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Sự Kiện</th><th class="p-3">Ngày</th><th class="p-3">Địa Điểm</th><th class="p-3">Trạng thái</th><th class="p-3">Mô tả</th><th class="p-3 text-right quyen-bcn">Thao tác</th></thead><tbody id="danhSachHD"></tbody></table></div>
                 </div>
             </div>
             
@@ -305,14 +345,7 @@
                 <div class="p-6 space-y-6">
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-6 text-center"><div class="bg-white rounded shadow p-6 border-b-4 border-green-500">Thu: <p id="tongThu" class="text-xl font-bold text-green-600">0 đ</p></div><div class="bg-white rounded shadow p-6 border-b-4 border-red-500">Chi: <p id="tongChi" class="text-xl font-bold text-red-600">0 đ</p></div><div class="bg-blue-50 rounded shadow p-6 border-b-4 border-blue-600">SỐ DƯ: <p id="soDu" class="text-2xl font-bold text-blue-800">0 đ</p></div></div>
                     <div class="quyen-bcn bg-white rounded-lg shadow p-6 border-t-4 border-green-500"><div class="grid grid-cols-1 md:grid-cols-5 gap-4"><div><label class="block text-xs font-bold mb-1">Loại *</label><select id="loaiGD" class="w-full border rounded p-2 text-sm"><option value="Thu">Thu (+)</option><option value="Chi">Chi (-)</option></select></div><div><label class="block text-xs font-bold mb-1">Số tiền *</label><input type="number" id="soTienGD" class="w-full border rounded p-2 text-sm"></div><div><label class="block text-xs font-bold mb-1">Ngày *</label><input type="date" id="ngayGD" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-2"><label class="block text-xs font-bold mb-1">Người nộp/nhận</label><input type="text" id="nguoiGD" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-3"><label class="block text-xs font-bold mb-1">Nội dung *</label><input type="text" id="noiDungGD" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-2 flex space-x-2 items-end"><button id="btnHuySuaQuy" onclick="huySuaQuy()" class="hidden w-1/3 bg-gray-500 text-white font-bold py-2 rounded">Hủy</button><button id="btnLuuQuy" onclick="luuQuy()" class="flex-1 bg-blue-600 text-white font-bold py-2 rounded">Lưu GD</button></div></div></div>
-                    
-                    <div class="bg-white rounded-lg shadow p-6">
-                        <div class="flex justify-between items-center mb-4">
-                            <h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3>
-                            <button onclick="xuatExcel('bangQuyNhom', 'BaoCaoThuChi')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button>
-                        </div>
-                        <table id="bangQuyNhom" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Ngày</th><th class="p-3">Loại</th><th class="p-3">Số tiền</th><th class="p-3">Nội dung</th><th class="p-3">Người GD</th><th class="p-3 text-right quyen-bcn">Thao tác</th></thead><tbody id="danhSachGD"></tbody></table>
-                    </div>
+                    <div class="bg-white rounded-lg shadow p-6"><div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3><button onclick="xuatExcel('bangQuyNhom', 'BaoCaoThuChi')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button></div><table id="bangQuyNhom" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Ngày</th><th class="p-3">Loại</th><th class="p-3">Số tiền</th><th class="p-3">Nội dung</th><th class="p-3">Người GD</th><th class="p-3 text-right quyen-bcn">Thao tác</th></thead><tbody id="danhSachGD"></tbody></table></div>
                 </div>
             </div>
             
@@ -321,14 +354,7 @@
                 <div class="p-6 space-y-6">
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-6"><div class="bg-white rounded shadow p-5 border-l-4 border-gray-700 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Tổng</h3><p id="tongVB" class="text-2xl font-bold">0</p></div><i class="fas fa-file-alt text-2xl text-gray-300"></i></div><div class="bg-white rounded shadow p-5 border-l-4 border-blue-500 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Kế hoạch</h3><p id="tongKeHoach" class="text-2xl font-bold text-blue-600">0</p></div><i class="fas fa-project-diagram text-2xl text-blue-200"></i></div><div class="bg-white rounded shadow p-5 border-l-4 border-green-500 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Biên bản</h3><p id="tongBienBan" class="text-2xl font-bold text-green-600">0</p></div><i class="fas fa-handshake text-2xl text-green-200"></i></div></div>
                     <div class="quyen-admin bg-white rounded-lg shadow p-6 border-t-4 border-gray-700"><div class="grid grid-cols-1 md:grid-cols-4 gap-4"><div><label class="block text-xs font-bold mb-1 text-blue-800">Số hiệu *</label><input type="text" id="soHieuVB" class="w-full border rounded p-2 text-sm font-bold bg-blue-50"></div><div class="md:col-span-2"><label class="block text-xs font-bold mb-1">Tên văn bản *</label><input type="text" id="tenVB" class="w-full border rounded p-2 text-sm"></div><div><label class="block text-xs font-bold mb-1">Phân loại</label><select id="loaiVB" class="w-full border rounded p-2 text-sm"><option>Quyết định</option><option>Kế hoạch</option><option>Biên bản</option><option>Khác</option></select></div><div><label class="block text-xs font-bold mb-1">Ngày ban hành</label><input type="date" id="ngayVB" class="w-full border rounded p-2 text-sm"></div><div><label class="block text-xs font-bold mb-1">Người ký</label><input type="text" id="nguoiKyVB" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-2"><label class="block text-xs font-bold mb-1">Link Drive *</label><input type="url" id="linkVB" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-4 flex justify-end space-x-3 mt-2"><button id="btnHuySuaVB" onclick="huySuaVB()" class="hidden bg-gray-500 text-white font-bold py-2 px-6 rounded">Hủy</button><button id="btnLuuVB" onclick="luuVanBan()" class="bg-gray-800 text-white font-bold py-2 px-8 rounded">Lưu</button></div></div></div>
-                    
-                    <div class="bg-white rounded-lg shadow p-6">
-                        <div class="flex justify-between items-center mb-4">
-                            <h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3>
-                            <button onclick="xuatExcel('bangVanBan', 'DanhSachVanBan')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button>
-                        </div>
-                        <table id="bangVanBan" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Số Hiệu</th><th class="p-3 w-1/3">Tên Tài Liệu</th><th class="p-3">Loại</th><th class="p-3">Ngày</th><th class="p-3">Người Ký</th><th class="p-3">Đính Kèm</th><th class="p-3 text-right quyen-admin">Thao tác</th></thead><tbody id="danhSachVB"></tbody></table>
-                    </div>
+                    <div class="bg-white rounded-lg shadow p-6"><div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3><button onclick="xuatExcel('bangVanBan', 'DanhSachVanBan')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button></div><table id="bangVanBan" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Số Hiệu</th><th class="p-3 w-1/3">Tên Tài Liệu</th><th class="p-3">Loại</th><th class="p-3">Ngày</th><th class="p-3">Người Ký</th><th class="p-3">Đính Kèm</th><th class="p-3 text-right quyen-admin">Thao tác</th></thead><tbody id="danhSachVB"></tbody></table></div>
                 </div>
             </div>
             
@@ -337,14 +363,7 @@
                 <div class="p-6 space-y-6">
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-6"><div class="bg-white rounded shadow p-5 border-l-4 border-yellow-500 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Tổng GCN</h3><p id="tongGCN" class="text-2xl font-bold">0</p></div><i class="fas fa-award text-3xl text-yellow-200"></i></div><div class="bg-white rounded shadow p-5 border-l-4 border-orange-500 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Đang Xử Lý</h3><p id="gcnDangXuLy" class="text-2xl font-bold text-orange-600">0</p></div><i class="fas fa-hourglass-half text-2xl text-orange-200"></i></div><div class="bg-white rounded shadow p-5 border-l-4 border-green-500 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Đã Trao Tặng</h3><p id="gcnDaTrao" class="text-2xl font-bold text-green-600">0</p></div><i class="fas fa-check-circle text-2xl text-green-200"></i></div></div>
                     <div class="quyen-admin bg-white rounded-lg shadow p-6 border-t-4 border-yellow-500"><div class="grid grid-cols-1 md:grid-cols-5 gap-4"><div><label class="block text-xs font-bold mb-1 text-yellow-700">Số GCN *</label><input type="text" id="soHieuGCN" class="w-full border rounded p-2 text-sm font-bold bg-yellow-50"></div><div class="md:col-span-2"><label class="block text-xs font-bold mb-1">Người Nhận *</label><input type="text" id="nguoiNhanGCN" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-2"><label class="block text-xs font-bold mb-1">Lý do *</label><input type="text" id="lyDoGCN" class="w-full border rounded p-2 text-sm"></div><div><label class="block text-xs font-bold mb-1">Trạng thái</label><select id="trangThaiGCN" class="w-full border rounded p-2 text-sm"><option>Đang xử lý</option><option>Đã in</option><option>Đã trao</option></select></div><div><label class="block text-xs font-bold mb-1">Ngày cấp</label><input type="date" id="ngayCapGCN" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-3"><label class="block text-xs font-bold mb-1">Link Bản Mềm</label><input type="url" id="linkGCN" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-5 flex justify-end space-x-3 mt-2"><button id="btnHuySuaGCN" onclick="huySuaGCN()" class="hidden bg-gray-500 text-white font-bold py-2 px-6 rounded">Hủy</button><button id="btnLuuGCN" onclick="luuGCN()" class="bg-yellow-600 text-white font-bold py-2 px-8 rounded">Lưu GCN</button></div></div></div>
-                    
-                    <div class="bg-white rounded-lg shadow p-6">
-                        <div class="flex justify-between items-center mb-4">
-                            <h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3>
-                            <button onclick="xuatExcel('bangGCN', 'DanhSachGCN')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button>
-                        </div>
-                        <table id="bangGCN" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Số GCN</th><th class="p-3 w-1/4">Người Nhận</th><th class="p-3 w-1/4">Lý Do</th><th class="p-3">Ngày Cấp</th><th class="p-3">Tiến Độ</th><th class="p-3">Bản Mềm</th><th class="p-3 text-right quyen-admin">Thao tác</th></thead><tbody id="danhSachGCN"></tbody></table>
-                    </div>
+                    <div class="bg-white rounded-lg shadow p-6"><div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3><button onclick="xuatExcel('bangGCN', 'DanhSachGCN')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button></div><table id="bangGCN" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Số GCN</th><th class="p-3 w-1/4">Người Nhận</th><th class="p-3 w-1/4">Lý Do</th><th class="p-3">Ngày Cấp</th><th class="p-3">Tiến Độ</th><th class="p-3">Bản Mềm</th><th class="p-3 text-right quyen-admin">Thao tác</th></thead><tbody id="danhSachGCN"></tbody></table></div>
                 </div>
             </div>
             
@@ -353,14 +372,7 @@
                 <div class="p-6 space-y-6">
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6"><div class="bg-white rounded shadow p-5 border-l-4 border-indigo-500 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Tổng Lượt Đánh Giá</h3><p id="tongLuotDD" class="text-3xl font-bold text-gray-800">0</p></div><i class="fas fa-tasks text-4xl text-indigo-100"></i></div><div class="bg-white rounded shadow p-5 border-l-4 border-green-500 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Lượt Hoàn Thành Xuất Sắc</h3><p id="luotXuatSac" class="text-3xl font-bold text-green-600">0</p></div><i class="fas fa-star text-4xl text-green-100"></i></div></div>
                     <div class="quyen-bcn bg-white rounded-lg shadow p-6 border-t-4 border-indigo-500"><div class="grid grid-cols-1 md:grid-cols-4 gap-4"><div class="md:col-span-2"><label class="block text-xs font-bold mb-1 text-indigo-800">Chọn Hoạt động *</label><select id="chonHoatDongDD" class="w-full border rounded p-2 text-sm bg-indigo-50 font-semibold"><option value="">-- Chọn hoạt động --</option></select></div><div class="md:col-span-2"><label class="block text-xs font-bold mb-1 text-blue-800">Chọn Thành viên *</label><select id="chonThanhVienDD" class="w-full border rounded p-2 text-sm bg-blue-50 font-semibold"><option value="">-- Chọn thành viên --</option></select></div><div><label class="block text-xs font-bold mb-1">Mức độ hoàn thành</label><select id="mucDoDD" class="w-full border rounded p-2 text-sm font-semibold"><option value="Hoàn thành xuất sắc" class="text-green-600">Hoàn thành xuất sắc</option><option value="Hoàn thành tốt" class="text-blue-600" selected>Hoàn thành tốt</option><option value="Đạt" class="text-yellow-600">Đạt</option><option value="Không tham gia" class="text-red-600">Không tham gia</option></select></div><div class="md:col-span-3"><label class="block text-xs font-bold mb-1">Ghi chú cụ thể</label><input type="text" id="ghiChuDD" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-4 flex justify-end space-x-3 mt-2"><button id="btnHuySuaDD" onclick="huySuaDiemDanh()" class="hidden bg-gray-500 text-white font-bold py-2 px-6 rounded">Hủy</button><button id="btnLuuDD" onclick="luuDiemDanh()" class="bg-indigo-600 text-white font-bold py-2 px-8 rounded">Lưu</button></div></div></div>
-                    
-                    <div class="bg-white rounded-lg shadow p-6">
-                        <div class="flex justify-between items-center mb-4">
-                            <h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3>
-                            <button onclick="xuatExcel('bangDiemDanh', 'BaoCaoDiemDanh')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button>
-                        </div>
-                        <table id="bangDiemDanh" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3 w-1/4">Tên Hoạt Động</th><th class="p-3 w-1/5">Thành Viên</th><th class="p-3">Đánh Giá</th><th class="p-3 w-1/3">Ghi Chú</th><th class="p-3 text-right quyen-bcn">Thao tác</th></thead><tbody id="danhSachDD"></tbody></table>
-                    </div>
+                    <div class="bg-white rounded-lg shadow p-6"><div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3><button onclick="xuatExcel('bangDiemDanh', 'BaoCaoDiemDanh')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button></div><table id="bangDiemDanh" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3 w-1/4">Tên Hoạt Động</th><th class="p-3 w-1/5">Thành Viên</th><th class="p-3">Đánh Giá</th><th class="p-3 w-1/3">Ghi Chú</th><th class="p-3 text-right quyen-bcn">Thao tác</th></thead><tbody id="danhSachDD"></tbody></table></div>
                 </div>
             </div>
 
@@ -369,8 +381,8 @@
                 <div class="p-6 space-y-6">
                     <div class="bg-yellow-50 border-l-4 border-yellow-500 p-4 rounded text-sm text-yellow-800">
                         <p class="font-bold mb-1"><i class="fas fa-info-circle mr-1"></i> Hướng dẫn dành cho Quản trị viên:</p>
-                        <p>- Khi các thành viên khác dùng Email đăng ký tài khoản, họ sẽ mặc định là "Thành viên" (Chỉ xem).</p>
-                        <p>- Bạn hãy chọn những người thuộc Ban Chủ Nhiệm ở danh sách bên dưới và đổi quyền cho họ.</p>
+                        <p>- Khi các thành viên khác dùng Email đăng ký tài khoản, họ sẽ mặc định là "Chờ phê duyệt" (Chưa xem được dữ liệu).</p>
+                        <p>- Bạn hãy xét duyệt họ bằng cách chọn quyền tương ứng trong danh sách bên dưới.</p>
                     </div>
                     <div class="bg-white rounded-lg shadow p-6 border-t-4 border-gray-800">
                         <h3 class="text-lg font-bold text-gray-800 border-b pb-2 mb-4">Danh Sách Tài Khoản Hệ Thống</h3>
