@@ -362,16 +362,7 @@
                             </div>
                         </div>
                     </div>
-                    <div id="formDeNghiGCN" class="bg-white rounded-lg shadow p-6 border-t-4 border-blue-500 mb-6 hidden">
-         <h3 class="text-md font-bold mb-3 text-blue-800"><i class="fas fa-paper-plane mr-2"></i>Gửi Đề Nghị Cấp GCN</h3>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div><label class="block text-xs font-bold mb-1">Người nhận *</label><input type="text" id="denghiNguoiNhan" class="w-full border rounded p-2 text-sm" placeholder="Họ tên thành viên được cấp"></div>
-        <div><label class="block text-xs font-bold mb-1">Lý do/Tên hoạt động *</label><input type="text" id="denghiLyDo" class="w-full border rounded p-2 text-sm" placeholder="VD: Hoàn thành xuất sắc nhiệm vụ..."></div>
-        <div class="md:col-span-2 flex justify-end">
-            <button onclick="guiDeNghiGCN()" class="bg-blue-600 text-white font-bold py-2 px-6 rounded text-sm shadow hover:bg-blue-700 transition">Gửi Đề Nghị</button>
-        </div>
-    </div>
-</div>
+                
                     <div class="grid grid-cols-3 gap-6"><div class="bg-white rounded shadow p-4 border-l-4 border-blue-500 text-sm flex justify-between"><span>Tổng</span> <strong id="tongTV" class="text-xl">0</strong></div><div class="bg-white rounded shadow p-4 border-l-4 border-indigo-500 text-sm flex justify-between"><span>Nam</span> <strong id="tongNam" class="text-xl">0</strong></div><div class="bg-white rounded shadow p-4 border-l-4 border-pink-500 text-sm flex justify-between"><span>Nữ</span> <strong id="tongNu" class="text-xl">0</strong></div></div>
                     <div class="bg-white rounded-lg shadow p-6">
                         <div class="flex justify-between items-center mb-4">
@@ -423,6 +414,16 @@
                 <div class="p-6 space-y-6">
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-6"><div class="bg-white rounded shadow p-5 border-l-4 border-yellow-500 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Tổng GCN</h3><p id="tongGCN" class="text-2xl font-bold">0</p></div><i class="fas fa-award text-3xl text-yellow-200"></i></div><div class="bg-white rounded shadow p-5 border-l-4 border-orange-500 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Đang Xử Lý</h3><p id="gcnDangXuLy" class="text-2xl font-bold text-orange-600">0</p></div><i class="fas fa-hourglass-half text-2xl text-orange-200"></i></div><div class="bg-white rounded shadow p-5 border-l-4 border-green-500 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Đã Trao Tặng</h3><p id="gcnDaTrao" class="text-2xl font-bold text-green-600">0</p></div><i class="fas fa-check-circle text-2xl text-green-200"></i></div></div>
                     <div class="quyen-admin bg-white rounded-lg shadow p-6 border-t-4 border-yellow-500"><div class="grid grid-cols-1 md:grid-cols-5 gap-4"><div><label class="block text-xs font-bold mb-1 text-yellow-700">Số GCN *</label><input type="text" id="soHieuGCN" class="w-full border rounded p-2 text-sm font-bold bg-yellow-50"></div><div class="md:col-span-2"><label class="block text-xs font-bold mb-1">Người Nhận *</label><input type="text" id="nguoiNhanGCN" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-2"><label class="block text-xs font-bold mb-1">Lý do *</label><input type="text" id="lyDoGCN" class="w-full border rounded p-2 text-sm"></div><div><label class="block text-xs font-bold mb-1">Trạng thái</label><select id="trangThaiGCN" class="w-full border rounded p-2 text-sm"><option>Đang xử lý</option><option>Đã in</option><option>Đã trao</option></select></div><div><label class="block text-xs font-bold mb-1">Ngày cấp</label><input type="date" id="ngayCapGCN" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-3"><label class="block text-xs font-bold mb-1">Link Bản Mềm</label><input type="url" id="linkGCN" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-5 flex justify-end space-x-3 mt-2"><button id="btnHuySuaGCN" onclick="huySuaGCN()" class="hidden bg-gray-500 text-white font-bold py-2 px-6 rounded">Hủy</button><button id="btnLuuGCN" onclick="luuGCN()" class="bg-yellow-600 text-white font-bold py-2 px-8 rounded">Lưu GCN</button></div></div></div>
+                          <div id="formDeNghiGCN" class="bg-white rounded-lg shadow p-6 border-t-4 border-blue-500 mb-6 hidden">
+         <h3 class="text-md font-bold mb-3 text-blue-800"><i class="fas fa-paper-plane mr-2"></i>Gửi Đề Nghị Cấp GCN</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div><label class="block text-xs font-bold mb-1">Người nhận *</label><input type="text" id="denghiNguoiNhan" class="w-full border rounded p-2 text-sm" placeholder="Họ tên thành viên được cấp"></div>
+        <div><label class="block text-xs font-bold mb-1">Lý do/Tên hoạt động *</label><input type="text" id="denghiLyDo" class="w-full border rounded p-2 text-sm" placeholder="VD: Hoàn thành xuất sắc nhiệm vụ..."></div>
+        <div class="md:col-span-2 flex justify-end">
+            <button onclick="guiDeNghiGCN()" class="bg-blue-600 text-white font-bold py-2 px-6 rounded text-sm shadow hover:bg-blue-700 transition">Gửi Đề Nghị</button>
+        </div>
+    </div>
+</div>
                     <div class="bg-white rounded-lg shadow p-6"><div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3><button onclick="xuatExcel('bangGCN', 'DanhSachGCN')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button></div><table id="bangGCN" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Số GCN</th><th class="p-3 w-1/4">Người Nhận</th><th class="p-3 w-1/4">Lý Do</th><th class="p-3">Ngày Cấp</th><th class="p-3">Tiến Độ</th><th class="p-3">Bản Mềm</th><th class="p-3 text-right quyen-admin">Thao tác</th></thead><tbody id="danhSachGCN"></tbody></table></div>
                 </div>
             </div>
