@@ -131,18 +131,22 @@
                 roleDisplay.innerText = "Chủ nhiệm (Admin)";
                 roleDisplay.className = "text-xs font-bold bg-red-100 text-red-700 px-2 py-1 rounded ml-2";
                 document.getElementById('menuPhanQuyen').classList.remove('hidden'); 
+                // Ẩn form đề nghị đối với Admin vì Admin dùng form cấp chính thức
+                if(document.getElementById('formDeNghiGCN')) document.getElementById('formDeNghiGCN').classList.add('hidden');
             } 
             else if (role === 'bcn') {
                 roleDisplay.innerText = "Ban Điều Hành";
                 roleDisplay.className = "text-xs font-bold bg-blue-100 text-blue-700 px-2 py-1 rounded ml-2";
                 document.querySelectorAll('.quyen-admin').forEach(e => e.classList.add('hidden'));
+                if(document.getElementById('formDeNghiGCN')) document.getElementById('formDeNghiGCN').classList.remove('hidden');
             } 
             else if (role === 'thanhvien') {
                 roleDisplay.innerText = "Thành viên";
                 roleDisplay.className = "text-xs font-bold bg-gray-200 text-gray-700 px-2 py-1 rounded ml-2";
                 document.querySelectorAll('.quyen-admin').forEach(e => e.classList.add('hidden'));
                 document.querySelectorAll('.quyen-bcn').forEach(e => e.classList.add('hidden'));
-                document.getElementById('menuGCN').classList.add('hidden');
+                // Đã XÓA dòng ẩn menuGCN để thành viên có thể vào xem bảng GCN
+                if(document.getElementById('formDeNghiGCN')) document.getElementById('formDeNghiGCN').classList.remove('hidden');
             }
         }
 
@@ -168,7 +172,20 @@
             const wb = XLSX.utils.table_to_book(cloneTable, {sheet: "Data"});
             XLSX.writeFile(wb, tenFile + ".xlsx");
         }
-
+        window.timKiemVanBan = function() {
+    let input = document.getElementById('timKiemVB').value.toLowerCase();
+    let rows = document.querySelectorAll('#danhSachVB tr');
+    rows.forEach(row => {
+        let soHieu = row.cells[0].innerText.toLowerCase();
+        let ten = row.cells[1].innerText.toLowerCase();
+        // Hiển thị dòng nếu số hiệu hoặc tên có chứa từ khóa
+        if(soHieu.includes(input) || ten.includes(input)) {
+            row.style.display = '';
+        } else {
+            row.style.display = 'none';
+        }
+    });
+}
         // --- MODULE ADMIN: PHÂN QUYỀN MỚI TÍCH HỢP KHÓA TÀI KHOẢN ---
         function loadUsersForAdmin() {
             onSnapshot(collection(db, "users"), (snapshot) => {
@@ -230,6 +247,31 @@
         window.suaGCN=function(id,s,n,l,ng,tr,lk){editGCNId=id;document.getElementById('soHieuGCN').value=s;document.getElementById('nguoiNhanGCN').value=n;document.getElementById('lyDoGCN').value=l;document.getElementById('ngayCapGCN').value=ng;document.getElementById('trangThaiGCN').value=tr;document.getElementById('linkGCN').value=lk;document.getElementById('btnLuuGCN').innerHTML='Cập Nhật';document.getElementById('btnLuuGCN').classList.replace('bg-yellow-600','bg-orange-500');document.getElementById('btnHuySuaGCN').classList.remove('hidden');}
         window.huySuaGCN=function(){editGCNId=null;document.getElementById('soHieuGCN').value='';document.getElementById('nguoiNhanGCN').value='';document.getElementById('lyDoGCN').value='';document.getElementById('linkGCN').value='';document.getElementById('btnLuuGCN').innerHTML='Lưu';document.getElementById('btnLuuGCN').classList.replace('bg-orange-500','bg-yellow-600');document.getElementById('btnHuySuaGCN').classList.add('hidden');}
         window.xoaGCN=async function(id){if(confirm("Xóa?"))await deleteDoc(doc(db,"gcn",id));}
+        window.guiDeNghiGCN = async function() {
+    const n = document.getElementById('denghiNguoiNhan').value.trim();
+    const l = document.getElementById('denghiLyDo').value.trim();
+    
+    if(!n || !l) return alert("Vui lòng nhập đầy đủ Họ tên người nhận và Lý do!");
+    
+    const data = {
+        soHieuGCN: "", // Bỏ trống chờ Admin điền sau
+        nguoiNhan: n,
+        lyDo: l,
+        ngayCap: "", 
+        trangThai: "Đang xử lý", 
+        linkGCN: "",
+        timestamp: new Date().getTime()
+    };
+    
+    try {
+        await addDoc(collection(db, "gcn"), data);
+        alert("Đã gửi đề nghị thành công! Vui lòng chờ Chủ nhiệm xét duyệt.");
+        document.getElementById('denghiNguoiNhan').value = '';
+        document.getElementById('denghiLyDo').value = '';
+    } catch(e) {
+        alert("Lỗi kết nối: " + e.message);
+    }
+}
         onSnapshot(collection(db,"gcn"),(s)=>{const b=document.getElementById('danhSachGCN');b.innerHTML='';let t=0,xl=0,dt=0;let l=[];s.forEach(d=>l.push({id:d.id,...d.data()}));l.sort((x,y)=>y.timestamp-x.timestamp).forEach(g=>{t++;if(g.trangThai==='Đang xử lý')xl++;if(g.trangThai==='Đã trao')dt++;let c=g.trangThai==='Đã in'?"bg-blue-100 text-blue-700":g.trangThai==='Đã trao'?"bg-green-100 text-green-700":"bg-orange-100 text-orange-700";const lk=(g.linkGCN&&g.linkGCN.startsWith('http'))?`<a href="${g.linkGCN}" target="_blank" class="text-blue-500 hover:underline">Xem</a>`:`<span class="text-gray-400">---</span>`;const btnThaoTac = `<td class="p-3 text-right quyen-admin whitespace-nowrap"><button onclick="suaGCN('${g.id}','${g.soHieuGCN||''}','${g.nguoiNhan}','${g.lyDo}','${g.ngayCap}','${g.trangThai}','${g.linkGCN||''}')" class="text-blue-500 mr-2"><i class="fas fa-edit"></i></button><button onclick="xoaGCN('${g.id}')" class="text-red-500"><i class="fas fa-trash-alt"></i></button></td>`;b.innerHTML+=`<tr class="border-b text-sm"><td class="p-3 font-bold text-yellow-700">${g.soHieuGCN||'---'}</td><td class="p-3 font-bold">${g.nguoiNhan}</td><td class="p-3 truncate max-w-xs">${g.lyDo}</td><td class="p-3">${g.ngayCap?new Date(g.ngayCap).toLocaleDateString('vi-VN'):'---'}</td><td class="p-3"><span class="px-2 py-1 rounded text-xs font-bold ${c}">${g.trangThai}</span></td><td class="p-3 text-center">${lk}</td>${btnThaoTac}</tr>`;});document.getElementById('tongGCN').innerText=t;document.getElementById('gcnDangXuLy').innerText=xl;document.getElementById('gcnDaTrao').innerText=dt; apDungPhanQuyen(currentUserRole); });
 
         let editDDId = null;window.luuDiemDanh = async function() {const data = { hoatDong: document.getElementById('chonHoatDongDD').value, thanhVien: document.getElementById('chonThanhVienDD').value, danhGia: document.getElementById('mucDoDD').value, ghiChu: document.getElementById('ghiChuDD').value, timestamp: new Date().getTime() };if(!data.hoatDong || !data.thanhVien) return alert("Chọn Hoạt động và Thành viên!");try { if (editDDId) { await updateDoc(doc(db, "diemdanh", editDDId), data); huySuaDiemDanh(); } else { await addDoc(collection(db, "diemdanh"), data); document.getElementById('chonThanhVienDD').value = ''; document.getElementById('ghiChuDD').value = ''; } } catch (e) {}}
@@ -320,6 +362,16 @@
                             </div>
                         </div>
                     </div>
+                    <div id="formDeNghiGCN" class="bg-white rounded-lg shadow p-6 border-t-4 border-blue-500 mb-6 hidden">
+         <h3 class="text-md font-bold mb-3 text-blue-800"><i class="fas fa-paper-plane mr-2"></i>Gửi Đề Nghị Cấp GCN</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div><label class="block text-xs font-bold mb-1">Người nhận *</label><input type="text" id="denghiNguoiNhan" class="w-full border rounded p-2 text-sm" placeholder="Họ tên thành viên được cấp"></div>
+        <div><label class="block text-xs font-bold mb-1">Lý do/Tên hoạt động *</label><input type="text" id="denghiLyDo" class="w-full border rounded p-2 text-sm" placeholder="VD: Hoàn thành xuất sắc nhiệm vụ..."></div>
+        <div class="md:col-span-2 flex justify-end">
+            <button onclick="guiDeNghiGCN()" class="bg-blue-600 text-white font-bold py-2 px-6 rounded text-sm shadow hover:bg-blue-700 transition">Gửi Đề Nghị</button>
+        </div>
+    </div>
+</div>
                     <div class="grid grid-cols-3 gap-6"><div class="bg-white rounded shadow p-4 border-l-4 border-blue-500 text-sm flex justify-between"><span>Tổng</span> <strong id="tongTV" class="text-xl">0</strong></div><div class="bg-white rounded shadow p-4 border-l-4 border-indigo-500 text-sm flex justify-between"><span>Nam</span> <strong id="tongNam" class="text-xl">0</strong></div><div class="bg-white rounded shadow p-4 border-l-4 border-pink-500 text-sm flex justify-between"><span>Nữ</span> <strong id="tongNu" class="text-xl">0</strong></div></div>
                     <div class="bg-white rounded-lg shadow p-6">
                         <div class="flex justify-between items-center mb-4">
@@ -354,7 +406,15 @@
                 <div class="p-6 space-y-6">
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-6"><div class="bg-white rounded shadow p-5 border-l-4 border-gray-700 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Tổng</h3><p id="tongVB" class="text-2xl font-bold">0</p></div><i class="fas fa-file-alt text-2xl text-gray-300"></i></div><div class="bg-white rounded shadow p-5 border-l-4 border-blue-500 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Kế hoạch</h3><p id="tongKeHoach" class="text-2xl font-bold text-blue-600">0</p></div><i class="fas fa-project-diagram text-2xl text-blue-200"></i></div><div class="bg-white rounded shadow p-5 border-l-4 border-green-500 flex justify-between items-center"><div><h3 class="text-gray-500 text-xs font-bold uppercase">Biên bản</h3><p id="tongBienBan" class="text-2xl font-bold text-green-600">0</p></div><i class="fas fa-handshake text-2xl text-green-200"></i></div></div>
                     <div class="quyen-admin bg-white rounded-lg shadow p-6 border-t-4 border-gray-700"><div class="grid grid-cols-1 md:grid-cols-4 gap-4"><div><label class="block text-xs font-bold mb-1 text-blue-800">Số hiệu *</label><input type="text" id="soHieuVB" class="w-full border rounded p-2 text-sm font-bold bg-blue-50"></div><div class="md:col-span-2"><label class="block text-xs font-bold mb-1">Tên văn bản *</label><input type="text" id="tenVB" class="w-full border rounded p-2 text-sm"></div><div><label class="block text-xs font-bold mb-1">Phân loại</label><select id="loaiVB" class="w-full border rounded p-2 text-sm"><option>Quyết định</option><option>Kế hoạch</option><option>Biên bản</option><option>Khác</option></select></div><div><label class="block text-xs font-bold mb-1">Ngày ban hành</label><input type="date" id="ngayVB" class="w-full border rounded p-2 text-sm"></div><div><label class="block text-xs font-bold mb-1">Người ký</label><input type="text" id="nguoiKyVB" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-2"><label class="block text-xs font-bold mb-1">Link Drive *</label><input type="url" id="linkVB" class="w-full border rounded p-2 text-sm"></div><div class="md:col-span-4 flex justify-end space-x-3 mt-2"><button id="btnHuySuaVB" onclick="huySuaVB()" class="hidden bg-gray-500 text-white font-bold py-2 px-6 rounded">Hủy</button><button id="btnLuuVB" onclick="luuVanBan()" class="bg-gray-800 text-white font-bold py-2 px-8 rounded">Lưu</button></div></div></div>
-                    <div class="bg-white rounded-lg shadow p-6"><div class="flex justify-between items-center mb-4"><h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3><button onclick="xuatExcel('bangVanBan', 'DanhSachVanBan')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button></div><table id="bangVanBan" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Số Hiệu</th><th class="p-3 w-1/3">Tên Tài Liệu</th><th class="p-3">Loại</th><th class="p-3">Ngày</th><th class="p-3">Người Ký</th><th class="p-3">Đính Kèm</th><th class="p-3 text-right quyen-admin">Thao tác</th></thead><tbody id="danhSachVB"></tbody></table></div>
+                    <div class="bg-white rounded-lg shadow p-6">
+                    <div class="flex justify-between items-center mb-4">
+    <h3 class="text-lg font-bold text-gray-800 border-b pb-2"><i class="fas fa-list text-gray-500 mr-2"></i>Danh Sách</h3>
+    <div class="flex space-x-2">
+        <input type="text" id="timKiemVB" onkeyup="timKiemVanBan()" placeholder="Tìm Số hiệu hoặc Tên..." class="border border-gray-300 rounded p-2 text-sm w-64 focus:ring-blue-500">
+        <button onclick="xuatExcel('bangVanBan', 'DanhSachVanBan')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded text-sm shadow transition"><i class="fas fa-file-excel mr-2"></i>Xuất Excel</button>
+    </div>
+</div>
+<table id="bangVanBan" class="w-full text-left border-collapse"><thead class="bg-gray-50 text-xs uppercase border-y"><th class="p-3">Số Hiệu</th><th class="p-3 w-1/3">Tên Tài Liệu</th><th class="p-3">Loại</th><th class="p-3">Ngày</th><th class="p-3">Người Ký</th><th class="p-3">Đính Kèm</th><th class="p-3 text-right quyen-admin">Thao tác</th></thead><tbody id="danhSachVB"></tbody></table></div>
                 </div>
             </div>
             
